@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,8 +7,19 @@ plugins {
     id("com.chaquo.python")
 }
 
-// 临时：换 build 目录绕过旧文件锁定（后续可删除此配置）
-layout.buildDirectory = file("build_v222")
+// 打包用的 Python 解释器：优先 -Pjmcomic.buildPython=... 或环境变量 JMCOMIC_BUILD_PYTHON，
+// 都没有时才使用本机默认的 Anaconda 路径（需要 Python 3.13，且已安装下面 pip 清单中的包）。
+val jmBuildPython = providers.gradleProperty("jmcomic.buildPython")
+    .orElse(providers.environmentVariable("JMCOMIC_BUILD_PYTHON"))
+    .orElse("F:/Anaconda3/python.exe")
+
+// release 签名配置从项目根目录的 keystore.properties 读取；文件不存在时退回未签名构建。
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
 
 android {
     namespace = "com.jmcomic.app"
@@ -16,8 +29,8 @@ android {
         applicationId = "com.jmcomic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.0.22"
+        versionCode = 441
+        versionName = "4.4.1"
 
         // Chaquopy 需要指定 ABI
         ndk {
@@ -25,17 +38,31 @@ android {
         }
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled = false
+    signingConfigs {
+        create("release") {
+            if (keystorePropsFile.exists()) {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
         }
     }
 
-    // 输出文件名带版本号（避免旧文件被占用时无法覆盖）
-    applicationVariants.all {
-        outputs.all {
-            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
-                .outputFileName = "JMDownloader_${versionName}.apk"
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = if (keystorePropsFile.exists()) signingConfigs.getByName("release") else null
+        }
+        debug {
+            // 调试包同样带上别名，便于与 release 共存排查
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
     }
     compileOptions {
@@ -48,20 +75,25 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        resources {
+            excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+        }
+    }
 }
 
 // Chaquopy：内嵌 Python 运行 jmcomic
 chaquopy {
     defaultConfig {
         version = "3.13"
-        // 本机 Python 3.13（与 App 内嵌版本一致）
-        // 通过环境变量 CHAQUOPY_PYTHON 指定本机 python.exe，未设置时回退到 PATH 中的 python
-        buildPython(System.getenv("CHAQUOPY_PYTHON") ?: "python")
+        buildPython(jmBuildPython.get())
         pip {
             // jmcomic 依赖 curl_cffi（安卓不可用），用 requests 替代，故 --no-deps 手动补齐全部依赖
             options("--no-deps")
-            // jmcomic 本体
-            install("jmcomic")
+            // 构建机访问 chaquo.com / pythonhosted 很慢，放宽单次读取超时并增加重试
+            options("--timeout", "120", "--retries", "8")
+            // jmcomic 本体：固定为已核对过 jm_toolkit/jm_plugin API 的 2.7.0
+            install("jmcomic==2.7.0")
             install("commonx")
             // requests 及其依赖
             install("requests")
@@ -73,6 +105,8 @@ chaquopy {
             install("pillow")
             install("chaquopy-libjpeg")
             install("pycryptodome")
+            // pyzipper 的 AES 后端实际导入的是 Cryptodome（pycryptodomex），两者都需要
+            install("pycryptodomex")
             install("PyYAML")
             // flask 及其依赖
             install("flask")
@@ -82,12 +116,10 @@ chaquopy {
             install("itsdangerous")
             install("blinker")
             install("markupsafe")
-            // PDF 转换（jmcomic 的 img2pdf 插件运行时需要，img2pdf 依赖 lxml）
-            install("img2pdf")
-            install("lxml")
-            // 加密 ZIP / 7z（pyzipper 纯 Python；py7zr 支持 7z 格式）
+            // PDF 由内置流式写入器生成，密码功能通过 pikepdf.py 调用 pypdf。
+            install("pypdf")
+            // 加密 ZIP(AES)：pyzipper（pycryptodomex 已在上方安装）
             install("pyzipper")
-            install("py7zr")
         }
     }
 }
@@ -97,6 +129,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")

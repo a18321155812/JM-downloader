@@ -1,22 +1,26 @@
 package com.jmcomic.app.ui
 
+import android.net.Uri
+import androidx.core.net.toUri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -29,227 +33,238 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.jmcomic.app.AppViewModel
 import com.jmcomic.app.api.DownloadSettings
+import kotlin.math.roundToInt
 
-/**
- * 设置界面：与电脑版的功能对齐（下载/代理/路径/PDF/ZIP/封面/跳过/登录）
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    settings: DownloadSettings,
-    onUpdate: (DownloadSettings) -> Unit,
-    themeMode: String = "system",
-    onThemeChange: (String) -> Unit = {},
-) {
+fun SettingsScreen(vm: AppViewModel) {
+    val settings = vm.settings
+    val update: (DownloadSettings) -> Unit = vm::updateSettings
     var showLogs by remember { mutableStateOf(false) }
-    val context = LocalContext.current
+    var folderMessage by remember { mutableStateOf<String?>(null) }
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                vm.setSaveFolder(uri)
+                folderMessage = null
+            } catch (e: Exception) {
+                folderMessage = "设置保存文件夹失败：${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        item { SectionTitle("外观") }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    ) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(
-                    "system" to "跟随系统",
-                    "light" to "浅色",
-                    "dark" to "深色",
-                ).forEach { (mode, label) ->
-                    TextButton(
-                        onClick = { onThemeChange(mode) },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)
-                    ) {
+            SectionTitle("外观")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (mode, label) ->
+                    TextButton(onClick = { vm.setTheme(mode) }) {
                         Text(
                             label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (themeMode == mode) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface
+                            color = if (vm.themeMode == mode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (vm.themeMode == mode) FontWeight.Bold else FontWeight.Normal
                         )
                     }
                 }
             }
+            SectionDivider()
         }
 
-        // 账号登录（第二位）
-        item { SectionTitle("账号登录") }
-        item { ToggleSetting("启用登录（下载前登录）", settings.login) {
-            onUpdate(settings.copy(login = it))
-        } }
-        if (settings.login) {
-            item {
+        item {
+            SectionTitle("账号登录")
+            ToggleSetting("启用登录（下载前登录）", settings.login) {
+                update(settings.copy(login = it))
+            }
+            if (settings.login) {
                 OutlinedTextField(
                     value = settings.username,
-                    onValueChange = { onUpdate(settings.copy(username = it)) },
+                    onValueChange = { update(settings.copy(username = it)) },
                     label = { Text("用户名") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(6.dp))
+                PasswordField("密码", settings.password, { update(settings.copy(password = it)) })
+                Hint("登录密码仅保存在内存中，应用重启后需重新输入。")
             }
-            item {
-                OutlinedTextField(
-                    value = settings.password,
-                    onValueChange = { onUpdate(settings.copy(password = it)) },
-                    label = { Text("密码") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
+            SectionDivider()
         }
 
-        item { SectionTitle("下载设置") }
-
-        item { SliderSetting("图片并发数: ${settings.imageThreads}", settings.imageThreads, 1..32) {
-            onUpdate(settings.copy(imageThreads = it))
-        } }
-        item { SliderSetting("章节并发数: ${settings.photoThreads}", settings.photoThreads, 1..8) {
-            onUpdate(settings.copy(photoThreads = it))
-        } }
-        item { ToggleSetting("解密图片（禁漫图片已加密）", settings.decode) {
-            onUpdate(settings.copy(decode = it))
-        } }
-        item { ToggleSetting("启用缓存（跳过已下载）", settings.cache) {
-            onUpdate(settings.copy(cache = it))
-        } }
-
-        item { SectionTitle("客户端与网络") }
         item {
-            DropdownSetting("客户端类型", settings.clientType, DownloadSettings.CLIENT_TYPES) {
-                onUpdate(settings.copy(clientType = it))
+            SectionTitle("下载设置")
+            SliderSetting("图片并发数：${settings.imageThreads}", settings.imageThreads, 1..8) {
+                update(settings.copy(imageThreads = it))
             }
+            SliderSetting("章节并发数：${settings.photoThreads}", settings.photoThreads, 1..4) {
+                update(settings.copy(photoThreads = it))
+            }
+            ToggleSetting("解密图片（禁漫图片已加密）", settings.decode) {
+                update(settings.copy(decode = it))
+            }
+            ToggleSetting("启用缓存（跳过已下载）", settings.cache) {
+                update(settings.copy(cache = it))
+            }
+            Hint("图片并发数越高越快，但长条图解密占用内存较大，建议保持 2～4。关闭「解密图片」时保存的是原始加密图片，无法正常查看。")
+            SectionDivider()
         }
-        item { SliderSetting("重试次数: ${settings.retryTimes}", settings.retryTimes, 0..20) {
-            onUpdate(settings.copy(retryTimes = it))
-        } }
+
         item {
+            SectionTitle("客户端与网络")
+            DropdownSetting(
+                label = "客户端类型",
+                selected = settings.clientType,
+                options = DownloadSettings.CLIENT_TYPES,
+                optionLabels = DownloadSettings.CLIENT_TYPES.map { DownloadSettings.CLIENT_TYPE_LABELS[it] ?: it },
+                labelFor = { DownloadSettings.CLIENT_TYPE_LABELS[it] ?: it },
+                onSelect = { update(settings.copy(clientType = it)) }
+            )
+            Spacer(Modifier.height(6.dp))
+            SliderSetting("重试次数：${settings.retryTimes}", settings.retryTimes, 0..20) {
+                update(settings.copy(retryTimes = it))
+            }
             OutlinedTextField(
                 value = settings.proxy,
-                onValueChange = { onUpdate(settings.copy(proxy = it)) },
-                label = { Text("HTTP 代理（留空不代理）") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                onValueChange = { update(settings.copy(proxy = it)) },
+                label = { Text("HTTP 代理（留空不使用代理）") },
+                placeholder = { Text("如 http://127.0.0.1:7890 或 192.168.1.5:7890") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
+            Hint("保存后约半秒生效：API 域名直连，图片 CDN 与其余请求使用代理；查询和预览也会立即使用新代理。")
+            SectionDivider()
         }
 
-        item { SectionTitle("保存路径规则") }
         item {
+            SectionTitle("保存路径规则")
             DropdownSetting(
-                "路径规则",
-                settings.rule,
-                DownloadSettings.RULES,
-                labelFor = { DownloadSettings.RULES_LABEL[settings.rule] ?: settings.rule },
-                optionLabels = DownloadSettings.RULES.map {
-                    DownloadSettings.RULES_LABEL[it] ?: it
-                },
-                onSelect = { onUpdate(settings.copy(rule = it)) }
+                label = "路径规则",
+                selected = settings.rule,
+                options = DownloadSettings.RULES,
+                optionLabels = DownloadSettings.RULES.map { DownloadSettings.RULES_LABEL[it] ?: it },
+                labelFor = { DownloadSettings.RULES_LABEL[it] ?: it },
+                onSelect = { update(settings.copy(rule = it)) }
             )
+            Hint("下载时会先保存在应用私有目录（可在「文件」页打开或分享）；如需一份可直接访问的副本，请在下方选择自定义保存文件夹。")
+            SectionDivider()
         }
 
-        item { SectionTitle("转 PDF") }
-        item { ToggleSetting("下载后自动转为 PDF", settings.pdf) {
-            onUpdate(settings.copy(pdf = it))
-        } }
-        if (settings.pdf) {
-            item {
-                OutlinedTextField(
-                    value = settings.pdfPassword,
-                    onValueChange = { onUpdate(settings.copy(pdfPassword = it)) },
-                    label = { Text("PDF 密码（留空不加密）") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-            item { ToggleSetting("转换后删除原图片", settings.pdfDelete) {
-                onUpdate(settings.copy(pdfDelete = it))
-            } }
-            item {
-                OutlinedTextField(
-                    value = settings.pdfRule,
-                    onValueChange = { onUpdate(settings.copy(pdfRule = it)) },
-                    label = { Text("文件名规则（{Aid}=本子ID {Pname}=章节名）") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-        }
-
-        item { SectionTitle("压缩 ZIP") }
-        item { ToggleSetting("下载后压缩为 ZIP", settings.zip) {
-            onUpdate(settings.copy(zip = it))
-        } }
-        if (settings.zip) {
-            item {
-                DropdownSetting("压缩格式", settings.zipFormat, DownloadSettings.ZIP_FORMATS) {
-                    onUpdate(settings.copy(zipFormat = it))
-                }
-            }
-            item {
-                DropdownSetting("压缩级别", settings.zipLevel, DownloadSettings.ZIP_LEVELS) {
-                    onUpdate(settings.copy(zipLevel = it))
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = settings.zipPassword,
-                    onValueChange = { onUpdate(settings.copy(zipPassword = it)) },
-                    label = { Text("压缩密码（7z/加密需填写）") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            }
-            item { ToggleSetting("压缩后删除原文件", settings.zipDelete) {
-                onUpdate(settings.copy(zipDelete = it))
-            } }
-        }
-
-        item { SectionTitle("其他") }
-        item { ToggleSetting("下载封面图", settings.cover) {
-            onUpdate(settings.copy(cover = it))
-        } }
-        item { SectionTitle("诊断") }
         item {
-            TextButton(onClick = { showLogs = true }) {
-                Text("📋 查看日志")
+            SectionTitle("保存位置（自定义文件夹）")
+            Text(
+                "当前保存文件夹：" + (vm.saveFolderName ?: "应用私有目录（默认）"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    try {
+                        folderPicker.launch(vm.saveFolderUri?.toUri())
+                    } catch (e: Exception) {
+                        folderMessage = "无法打开系统文件夹选择器：${e.message ?: e.javaClass.simpleName}"
+                    }
+                }) {
+                    Text(if (vm.saveFolderUri == null) "选择保存文件夹" else "更改保存文件夹")
+                }
+                if (vm.saveFolderUri != null) {
+                    TextButton(onClick = {
+                        vm.clearSaveFolder()
+                        folderMessage = null
+                    }) {
+                        Text("恢复默认")
+                    }
+                }
             }
+            folderMessage?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            Hint("通过系统文件选择器选择内部存储或 SD 卡中的文件夹（可新建文件夹）。下载完成时会把本次任务最终的 PDF、ZIP 等产物按原目录结构复制一份到该文件夹；合并成功后原图片会自动清理，不再导出到保存文件夹。应用私有目录中的工作副本仍保留。选择后，「文件」页会默认直接显示这个保存文件夹里的导出文件（只读查看，点击即可打开），也可切回「应用目录」查看或删除工作副本。设置只对之后完成的任务生效，不会导出历史文件。")
+            SectionDivider()
         }
+
+        item {
+            SectionTitle("PDF")
+            Hint("每次下载完成后都会自动把本次内容合并为一个 PDF，合并成功后自动清理原图片，只保留 PDF 等最终产物（如开启 ZIP，还会保留压缩包）。无需手动开启，也没有单独保留原图的选项。")
+            PasswordField(
+                "PDF 密码（留空不加密）",
+                settings.pdfPassword,
+                { update(settings.copy(pdfPassword = it)) },
+                helper = "密码仅保存在内存中；使用 RC4-128 加密"
+            )
+            OutlinedTextField(
+                value = settings.pdfRule,
+                onValueChange = { update(settings.copy(pdfRule = it)) },
+                label = { Text("PDF 文件名规则（{Aid}=本子ID，{Pname}=章节名）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            SectionDivider()
+        }
+
+        item {
+            SectionTitle("压缩 ZIP")
+            ToggleSetting("下载完成后压缩", settings.zip) { update(settings.copy(zip = it)) }
+            if (settings.zip) {
+                DropdownSetting(
+                    label = "压缩格式",
+                    selected = settings.zipFormat,
+                    options = DownloadSettings.ZIP_FORMATS,
+                    onSelect = { update(settings.copy(zipFormat = it)) }
+                )
+                Spacer(Modifier.height(6.dp))
+                DropdownSetting(
+                    label = "压缩范围",
+                    selected = settings.zipLevel,
+                    options = DownloadSettings.ZIP_LEVELS,
+                    optionLabels = DownloadSettings.ZIP_LEVELS.map { DownloadSettings.ZIP_LEVEL_LABELS[it] ?: it },
+                    labelFor = { DownloadSettings.ZIP_LEVEL_LABELS[it] ?: it },
+                    onSelect = { update(settings.copy(zipLevel = it)) }
+                )
+                Spacer(Modifier.height(6.dp))
+                PasswordField(
+                    "压缩密码（加密 ZIP 必填）",
+                    settings.zipPassword,
+                    { update(settings.copy(zipPassword = it)) },
+                    helper = if (settings.zipFormat == "加密ZIP(AES)" && settings.zipPassword.isBlank())
+                        "已选择加密 ZIP，必须填写密码，否则提交会被拒绝" else "密码仅保存在内存中，不写入存储"
+                )
+                Hint("安卓版仅支持标准 ZIP 与加密 ZIP(AES)，不支持 7z。每章打包会为每章保留一个 ZIP，整本打包会合成一个 ZIP。只下载单章时只压缩该章。PDF 和全部 ZIP 成功后才清理原图。")
+            }
+            SectionDivider()
+        }
+
+        item {
+            SectionTitle("其他")
+            ToggleSetting("下载封面图", settings.cover) { update(settings.copy(cover = it)) }
+            SectionDivider()
+        }
+
+        item {
+            SectionTitle("诊断")
+            TextButton(onClick = { showLogs = true }) { Text("📋 查看运行日志") }
+            Hint("显示本次运行日志末尾 64KB；展示前会自动隐藏访问令牌、代理凭据与密码字段。日志保存在应用私有目录。")
+            SectionDivider()
+        }
+
         item { Spacer(Modifier.height(24.dp)) }
     }
 
-    // 查看日志对话框
     if (showLogs) {
-        val logContent = remember { readLogFile(context) }
-        AlertDialog(
-            onDismissRequest = { showLogs = false },
-            title = { Text("运行日志") },
-            text = {
-                Column(Modifier.height(320.dp)) {
-                    Text(
-                        logContent,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLogs = false }) { Text("关闭") }
-            }
-        )
-    }
-}
-
-/** 读取日志文件内容（日志在 downloads 外的独立目录） */
-private fun readLogFile(context: android.content.Context): String {
-    return try {
-        val f = java.io.File(context.filesDir, "logs/error.log")
-        if (f.exists() && f.length() > 0) f.readText() else "暂无日志（应用本次运行还没有产生日志）"
-    } catch (e: Exception) {
-        "读取日志失败: ${e.message}"
+        LogViewerDialog(onDismiss = { showLogs = false })
     }
 }
 
@@ -257,9 +272,25 @@ private fun readLogFile(context: android.content.Context): String {
 private fun SectionTitle(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun SectionDivider() {
+    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
     )
 }
 
@@ -269,23 +300,18 @@ private fun ToggleSetting(text: String, checked: Boolean, onChange: (Boolean) ->
         Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(text, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
 @Composable
-private fun SliderSetting(
-    label: String,
-    value: Int,
-    range: IntRange,
-    onChange: (Int) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+private fun SliderSetting(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label)
         Slider(
-            value = value.toFloat(),
-            onValueChange = { onChange(it.toInt()) },
+            value = value.coerceIn(range.first, range.last).toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = (range.last - range.first - 1).coerceAtLeast(0)
         )
@@ -293,31 +319,66 @@ private fun SliderSetting(
 }
 
 @Composable
+private fun PasswordField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    helper: String? = null,
+) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            TextButton(onClick = { visible = !visible }) { Text(if (visible) "隐藏" else "显示") }
+        },
+        supportingText = if (helper != null) {
+            { Text(helper, style = MaterialTheme.typography.bodySmall) }
+        } else null
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun DropdownSetting(
     label: String,
     selected: String,
     options: List<String>,
-    labelFor: (() -> String)? = null,
-    optionLabels: List<String>? = null,  // 每个选项的显示文字（与 options 一一对应）
+    optionLabels: List<String>? = null,
+    labelFor: ((String) -> String)? = null,
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded }
+    ) {
         OutlinedTextField(
-            value = labelFor?.invoke() ?: selected,
+            value = labelFor?.invoke(selected) ?: selected,
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth(),
-            singleLine = true
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
             options.forEachIndexed { i, opt ->
                 DropdownMenuItem(
                     text = { Text(optionLabels?.getOrNull(i) ?: opt) },
-                    onClick = { onSelect(opt); expanded = false }
+                    onClick = {
+                        onSelect(opt)
+                        expanded = false
+                    }
                 )
             }
         }

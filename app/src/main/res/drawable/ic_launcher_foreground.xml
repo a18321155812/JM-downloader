@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 一本展开的书 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M31,34h19c3,0 5,2 5,5v28c-2.2,-1.4 -4.8,-2.1 -7.5,-2.1H31z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M77,34h-19c-3,0 -5,2 -5,5v28c2.2,-1.4 4.8,-2.1 7.5,-2.1H77z" />
+    <!-- 书页上的下载箭头 -->
+    <path
+        android:fillColor="#FF1565C0"
+        android:pathData="M54,40l-9,9h5.5v10h7v-10h5.5z" />
+    <path
+        android:fillColor="#FF1565C0"
+        android:pathData="M49,61h10v3.5h-10z" />
+</vector>

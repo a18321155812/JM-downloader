@@ -1,219 +1,261 @@
 package com.jmcomic.app
 
-import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.core.content.edit
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.jmcomic.app.api.BackendApi
-import com.jmcomic.app.api.DownloadSettings
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
 import com.jmcomic.app.ui.FilesScreen
+import com.jmcomic.app.ui.LogViewerDialog
 import com.jmcomic.app.ui.SearchScreen
 import com.jmcomic.app.ui.SettingsScreen
 import com.jmcomic.app.ui.TasksScreen
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
-import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
-
-    companion object {
-        // 内嵌 Python 服务状态（供界面显示）
-        var pyStatus = mutableStateOf("正在启动 Python 引擎...")
-        var pyError = mutableStateOf<String?>(null)
-        // 主题模式：system=跟随系统 light=浅色 dark=深色
-        var themeMode = mutableStateOf("system")
+    override fun onStart() {
+        super.onStart()
+        // 从后台返回时，系统可能已因 dataSync 超时结束前台服务。
+        try {
+            BackendService.start(this)
+        } catch (e: RuntimeException) {
+            BackendState.error.value = "无法启动后台服务：${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 读取保存的主题设置
-        try {
-            MainActivity.themeMode.value = getSharedPreferences("jmcomic", Context.MODE_PRIVATE)
-                .getString("theme", "system") ?: "system"
-        } catch (e: Exception) {
-            // 忽略
+        enableEdgeToEdge()
+        // Android 13+ 需要通知权限，否则前台服务通知不会显示在状态栏
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+            } catch (_: Exception) {
+            }
         }
-        // 启动内嵌 Python 服务（jmcomic 本地运行，独立版无需电脑）
-        startPythonService()
+        // Coil 默认超时较短：整章预览/长条图在网络较慢时会被误判为 timeout。
+        // 自定义 ImageLoader，提高连接/读取超时（配置文件读取失败时仍由 onError 提示并允许重试）。
+        val coilLoader = ImageLoader.Builder(applicationContext)
+            .okHttpClient {
+                OkHttpClient.Builder()
+                    .proxy(java.net.Proxy.NO_PROXY)
+                    .followRedirects(false)
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(120, TimeUnit.SECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
+                    .build()
+            }
+            .build()
+        Coil.setImageLoader(coilLoader)
         setContent {
-            // 主题：跟随系统 / 浅色 / 深色（三选一）
-            val darkTheme = when (MainActivity.themeMode.value) {
+            val vm: AppViewModel = viewModel()
+            val context = LocalContext.current
+            val dark = when (vm.themeMode) {
                 "dark" -> true
                 "light" -> false
-                else -> androidx.compose.foundation.isSystemInDarkTheme()
+                else -> isSystemInDarkTheme()
             }
-            MaterialTheme(
-                colorScheme = if (darkTheme) {
-                    androidx.compose.material3.darkColorScheme()
-                } else {
-                    androidx.compose.material3.lightColorScheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
                 }
-            ) {
-                AppRoot()
+            }
+            val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (dark) darkColorScheme() else lightColorScheme()
+            }
+            MaterialTheme(colorScheme = colors) {
+                AppRoot(vm)
             }
         }
-    }
-
-    /** 启动内嵌 Python 服务（独立版：jmcomic 在手机本地运行） */
-    private fun startPythonService() {
-        Thread {
-            try {
-                pyStatus.value = "正在初始化 Python..."
-                Python.start(AndroidPlatform(applicationContext))
-                pyStatus.value = "正在加载下载引擎..."
-                val py = Python.getInstance()
-                val module = py.getModule("main")
-                // 下载目录使用 filesDir 下的 downloads 子目录，避免和 Python 运行时文件混在一起
-                val downloadDir = java.io.File(filesDir, "downloads").absolutePath
-                module.callAttr("set_download_dir", downloadDir)
-                // 清除上次运行的日志（应用关闭后日志不留存，日志在 downloads 外的独立目录）
-                try {
-                    java.io.File(filesDir, "logs/error.log").delete()
-                } catch (e: Exception) {
-                    // 忽略
-                }
-                // 应用设置里保存的代理（预览/查询/下载都要走代理）
-                try {
-                    val sp = getSharedPreferences("jmcomic", Context.MODE_PRIVATE)
-                    val saved = sp.getString("settings", null)
-                    if (saved != null) {
-                        val proxy = JSONObject(saved).optString("proxy", "")
-                        if (proxy.isNotBlank()) {
-                            module.callAttr("set_proxy", proxy)
-                        }
-                    }
-                } catch (e: Exception) {
-                    // 忽略代理读取失败
-                }
-                pyStatus.value = "正在启动本地服务..."
-                module.callAttr("start")
-            } catch (e: Throwable) {
-                pyError.value = e.toString() + "\n" +
-                    (e.stackTrace.take(5).joinToString("\n") { "  at " + it.toString() })
-                pyStatus.value = "启动失败"
-                e.printStackTrace()
-            }
-        }.start()
     }
 }
 
 @Composable
-fun AppRoot() {
-    val context = LocalContext.current
-    val prefs = remember(context) {
-        context.getSharedPreferences("jmcomic", Context.MODE_PRIVATE)
-    }
-    // 独立版：固定使用手机本地服务
-    val api = remember { BackendApi("http://127.0.0.1:5000") }
-    var tab by remember { mutableIntStateOf(0) }
-
-    // 下载设置（持久化保存）
-    var settings by remember {
-        mutableStateOf(
-            prefs.getString("settings", null)
-                ?.let { runCatching { DownloadSettings.fromJson(JSONObject(it)) }.getOrNull() }
-                ?: DownloadSettings()
-        )
-    }
-    fun saveSettings(s: DownloadSettings) {
-        settings = s
-        prefs.edit { putString("settings", s.toJson().toString()) }
-    }
-
-    // 切换主题并保存
-    fun setTheme(mode: String) {
-        MainActivity.themeMode.value = mode
-        prefs.edit { putString("theme", mode) }
-    }
-
-    // 实时检测本地服务是否就绪
-    var serverReady by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            serverReady = try {
-                val conn = java.net.URL("http://127.0.0.1:5000/")
-                    .openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 1000
-                conn.readTimeout = 1000
-                conn.responseCode == 200
-            } catch (e: Exception) {
-                false
-            }
-            kotlinx.coroutines.delay(1000)
+fun AppRoot(vm: AppViewModel) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val showMessage: (String) -> Unit = { msg ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "知道了",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
         }
     }
 
+    // 设置变更后 400ms 才落盘（滑杆拖动/输入框连续输入不会每个事件都写文件）
+    LaunchedEffect(vm.settings) {
+        delay(400)
+        vm.persistSettings()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.persistSettings() }
+
+    val api = BackendState.api.value
+    val error by BackendState.error
+    if (api == null || error != null) {
+        StartupScreen(status = BackendState.status.value, error = error, onRetry = vm::retryBackend)
+        return
+    }
+
+    // 代理设置变更时及时通知本地服务（查询、预览、下载统一使用新代理）
+    LaunchedEffect(api, vm.settings.proxy) {
+        delay(500)
+        try {
+            api.updateProxy(vm.settings.proxy)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            showMessage("代理配置同步失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    val labels = listOf("搜索", "任务", "文件", "设置")
+    val icons = listOf(
+        Icons.Default.Search,
+        Icons.AutoMirrored.Filled.List,
+        Icons.Default.Folder,
+        Icons.Default.Settings
+    )
+
+    val focusManager = LocalFocusManager.current
     Scaffold(
+        modifier = Modifier.imePadding(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.Search, null) },
-                    label = { Text("搜索") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(Icons.AutoMirrored.Filled.List, null) },
-                    label = { Text("任务") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = { Icon(Icons.Default.Folder, null) },
-                    label = { Text("文件") }
-                )
-                NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    icon = { Icon(Icons.Default.Settings, null) },
-                    label = { Text("设置") }
-                )
+                labels.forEachIndexed { index, label ->
+                    NavigationBarItem(
+                        selected = vm.tab == index,
+                        onClick = {
+                            focusManager.clearFocus()
+                            vm.selectTab(index)
+                        },
+                        icon = { Icon(icons[index], contentDescription = label) },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                0 -> SearchScreen(api, settings)
-                1 -> TasksScreen(api)
-                2 -> FilesScreen(api)
-                3 -> SettingsScreen(
-                    settings,
-                    ::saveSettings,
-                    MainActivity.themeMode.value,
-                    ::setTheme
-                )
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when (vm.tab) {
+                0 -> SearchScreen(vm, api, showMessage)
+                1 -> TasksScreen(api, showMessage)
+                2 -> FilesScreen(vm, api, showMessage, onOpenSettings = { vm.selectTab(3) })
+                else -> SettingsScreen(vm)
             }
         }
     }
+}
+
+@Composable
+private fun StartupScreen(status: String, error: String?, onRetry: () -> Unit) {
+    var showLog by remember { mutableStateOf(false) }
+    Surface(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (error == null) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(20.dp))
+                Text(status, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "首次启动正在加载内嵌的 Python 引擎，可能需要几秒钟。\n下载由前台服务承载，进入后台后可继续运行。",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp))
+                TextButton(onClick = { showLog = true }) { Text("查看运行日志") }
+            } else {
+                Text("启动失败", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
+                        .padding(12.dp)
+                ) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onRetry) { Text("重试启动") }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = { showLog = true }) { Text("查看运行日志") }
+                Text("若多次失败，请尝试从最近任务中划掉应用后重新打开。", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            }
+        }
+    }
+    if (showLog) LogViewerDialog(onDismiss = { showLog = false })
 }

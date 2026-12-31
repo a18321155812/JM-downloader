@@ -1,0 +1,6 @@
+12-31 12:58:49.806   579   610 E ActivityManager: FGS (dataSync) timed out: ServiceRecord{84da048 u0 com.jmcomic.app/.BackendService c:com.jmcomic.app}
+PID before and after: 5418
+Foreground after timeout: false
+Foreground after resume: true
+Tasks screen responded.
+Timeout override after test: null

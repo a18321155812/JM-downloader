@@ -1,72 +1,193 @@
-# JM Downloader（禁漫天堂下载器）
+# JMComic 独立安卓版 4.4.1
 
-禁漫天堂（JMComic）下载器，**安卓端**与**电脑端**并行维护：
+[安装 4.4.1 正式版](JMComicApp_v4.4.1.apk) · [本次实测记录和复现步骤](validation-4.4.1/README.md) · [文件校验值](validation-4.4.1/SHA256SUMS.txt)
 
-- 📱 **安卓端**：完全独立 App（本仓库根目录，Kotlin + Compose + Chaquopy）
-- 💻 **电脑端**：PyQt5 桌面版 + Flask Web 版（见 [`desktop/`](desktop/)）
+当前包名为 `com.jmcomic.app`，版本号 441，支持 Android 8.0 及以上的 arm64-v8a 和 x86_64 设备。已验证可从本目录保留的 4.4.0 正式包直接覆盖升级。其他来源的旧包若签名不一致，请先备份下载文件，卸载会清空应用私有目录。
 
-> 📚 **全版本演进**：想看从 Python 脚本一路演进到独立 App 的完整开发历程（电脑端 + 安卓端并行），见 [JM-downloader-versions](https://github.com/a18321155812/JM-downloader-versions)。
+## 4.4.1 变更
 
-安卓端基于 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python)，通过 **Chaquopy** 把 Python 运行时内嵌进 APK，在手机上独立完成禁漫（JMComic）本子的搜索、预览与下载，无需连接电脑。
+- 只合并本次任务的完整图片。缺页、图片损坏或生成 PDF 失败时保留已有 PDF 和已下载的图片。ZIP 失败时保留原图并提示失败。未参与本次合并的图片不会被清理。
+- 下载按提交顺序排队，复用一个队列工作线程。排队任务可以取消后立即重提。修复了目录规则不生效、未知总页数时进度不准确、旧 ZIP 被误认作本次成果的问题。
+- ZIP 文件名添加 ID 前缀。整本下载支持按章节分别压缩或整本压缩。只下载单章时，两种选择都只压缩本章。PDF 逐页转换，完成任务不再扫描全部历史文件，移除了闲置的 img2pdf 和 lxml。
+- 输入兼容中英文分隔符及全角数字，按类型归一化前导零并去重。查询可取消，修改输入后不会重新显示旧查询结果。章节按需渲染，键盘弹出时底部导航仍可用。
+- 启动时由系统分配回环端口，后台服务超时后及时停止，回到应用时重新启用。图片请求与 JSON 请求都使用请求头传递应用内令牌。私有文件仅通过 FileProvider 分享，调试包和发布包可以共存。
+- 自定义保存文件夹仍为只读浏览。目录扫描可随页面退出取消，更换保存位置后释放旧文件夹授权。应用私有目录对应 Android 内部 `filesDir/downloads`。
 
-> ⚠️ **免责声明**
-> 本项目仅供**学习与研究**使用，请勿用于任何侵犯版权或违反当地法律法规的用途。下载内容请于 24 小时内删除，并支持正版。使用本项目所产生的一切后果由使用者自行承担。
+## 历史变更
 
-## 功能特性
+以下按版本记录当时的行为及验证结果。与当前说明不一致时，以 4.4.1 章节为准。
 
-- 🔍 本子搜索与详情预览（封面 / 章节缩略图）
-- ⬇️ 整本（album）与单章（photo）下载，支持多线程
-- 🖼️ 图片解密：Android 原生解码 WebP + scramble 分段重排（无需 Pillow 的 libwebp）
-- 📄 下载后一键转 PDF（可设密码）/ ZIP（标准 / 加密 AES）
-- 🎨 可选下载封面
-- 🔐 支持登录（带账号密码的下载）
-- 🌐 智能代理：API 域名直连 + 图片 CDN 走代理
-- 📁 文件管理：浏览、分享、删除已下载内容
+## 4.4.0 变更：每次下载固定自动合并 PDF 并清理原图
 
-## 技术架构
+**现在不需要、也没有「生成 PDF」「生成 PDF 后删除原图片」「压缩后删除原文件」这些开关了。** 下载任何内容都会自动把本次内容合并为一个 PDF，合并成功后自动清理原图，只保留最终产物。
 
-| 层 | 技术 |
-|---|---|
-| UI | Kotlin + Jetpack Compose (Material 3) |
-| Python 运行时 | Chaquopy 17 + Python 3.13 |
-| 本地服务 | Flask（`127.0.0.1:5000`，仅本机） |
-| 下载核心 | [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) |
-| 网络 | OkHttp（Kotlin 端）/ requests（Python 端） |
+- 「设置 → PDF」固定保留「PDF 密码（留空不加密）」和「PDF 文件名规则」两个选项；「设置 → 压缩 ZIP」只保留「下载完成后压缩」及格式/范围/密码等选项，不再提供删除原图的开关。
+- 下载整本（`album`）时把全部章节按章节顺序、章内自然序合并为一个 PDF；下载单章（`photo`）时生成该章的单个 PDF。任务消息固定显示 `已生成：PDF（N 页）`。
+- PDF 合并失败时任务明确标为失败并说明原因，图片保留在应用目录，不会留下 0 字节 PDF 冒充成功。
+- 仅在 PDF 成功合并后清理本次任务的源图片（只删该任务对应的章节目录内图片，不动 PDF/ZIP/封面，也不触碰其他章节目录）。同时开启 ZIP 时，必须确认本次 ZIP 成功生成后才清理；ZIP 失败则保留原图并明确报告失败。jmcomic ZIP 插件的删除开关被强制忽略，由本版统一在确认成功后清理。
+- 自定义保存文件夹现在只会收到本次任务最终的产物（通常是 1 个 PDF；如开启 ZIP 还会收到压缩包，开启封面则另有封面图），不再导出源图片。**此前 4.1～4.3 已导出到保存文件夹的历史图片副本不会被自动删除**，需要时请在系统文件管理中清理；旧配置里的 `pdf=false`、`pdf_delete=false` 等字段会被忽略，后端始终按强制 PDF + 自动清理处理。
 
-架构说明：Kotlin 界面通过 HTTP 调用内嵌的 Flask 服务（`main.py`），后者封装 jmcomic 完成抓取与下载；图片解密由 Kotlin 侧的 `WebpDecryptor` 完成（因安卓环境 Pillow 不支持 WebP）。
+## 4.3.0 新增：在 App 内直接查看自定义保存文件夹
 
-## 构建
+**使用方法**：先在「设置 → 保存位置」选择过自定义保存文件夹；然后打开底部「文件」→ 点顶部「保存文件夹」（配置过文件夹时默认就是此视图）。不用退出 App 就能看到刚导出的 PDF、ZIP、图片。
 
-环境要求：
+- 「文件」页现在有两个视图：**应用目录**（私有工作目录，可按原有方式打开/删除）和 **保存文件夹**（你选择的自定义目录，只读浏览、点击直接打开）。
+- 保存文件夹通过已持久化的 SAF（Android 存储访问框架）授权读取，列出的每一行带有相对路径、文件大小、修改时间；递归读取最多 3000 个文件、16 层目录，超出会提示。视图每 5 秒且仅在前台刷新，支持按名称/大小/时间排序和按第一层文件夹折叠。
+- 点击文件会用系统文件提供方返回的 SAF `content://` 文档 URI 直接 `ACTION_VIEW` 打开（PDF 用文档阅读器，图片用相册或你选择的其他应用），并临时授予读取权限，不再依赖应用私有目录的 FileProvider 路径。
+- 保存文件夹视图**不提供删除**（防止误删外部目录），删除请在「应用目录」操作或到系统文件管理里处理；视图头部的「更改」按钮直接跳到设置里的保存位置；没有选择过文件夹时点「保存文件夹」也会引导到设置。
+- 兼容性处理：真机发现该手机的 DocumentsProvider 对一次性查询 5 列（含大小/修改时间）的投影不返回任何行，因此目录枚举改用与导出写入相同的 3 列投影（`document_id`、`_display_name`、`mime_type`），大小/时间再按文件单独查询；即使元数据取不到也不影响列表和打开。
 
-- Android Studio（或 Gradle 8.x + JDK 11+）
-- Android SDK（`compileSdk 35`）
-- 本机 Python 3.13（供 Chaquopy 构建期使用）
+## 4.2.0 新增：自定义保存位置（系统文件夹选择器）
 
-步骤：
+**使用方法**：打开「设置」→ 拉到底部「保存位置（自定义文件夹）」→ 点「选择保存文件夹」→ 在系统文件夹选择器里进入想保存的位置（内部存储或 SD 卡上的任意文件夹，可用右上角按钮新建文件夹）→ 点底部「使用此文件夹」→ 在系统弹窗里点「允许」。返回 App 后，设置页显示当前文件夹（如 `内部存储/下载/JMComic42Out`）。点「更改保存文件夹」可重选，「恢复默认」可取消自定义。
 
-```bash
-# 1. 指定本机 Python 解释器（构建期使用，Chaquopy 会据此打包）
-#    Windows PowerShell:
-$env:CHAQUOPY_PYTHON = "F:/Anaconda3/python.exe"
-#    Linux / macOS:
-export CHAQUOPY_PYTHON=/usr/bin/python3
+- 下载、PDF 合并、ZIP 压缩仍先在 App 私有工作目录完成；任务成功后再把本次任务**新增或保留**的文件复制到你选的文件夹，并保持相对目录结构。应用内「文件」页的「应用目录」仍显示私有工作副本（私有副本不会自动删除）；4.3.0 起「保存文件夹」视图直接显示导出的副本（只读）。
+- 导出只针对设置生效后完成的任务；不会补导历史文件，也不影响任务执行过程中已在私有目录产生的数据。
+- 4.2.0 时可在「设置 → 转 PDF」关闭「生成 PDF 后删除原图片」以同时保存/导出章节图片；**4.4.0 起已固定自动合并 PDF 并自动清理原图**，不再提供该开关（规则见上）。
+- 使用 Android 存储访问框架（SAF）的目录树授权，不需要申请存储权限，也不使用 `MANAGE_EXTERNAL_STORAGE`。授权会被持久化，可在系统设置中撤销，或在 App 内「恢复默认」清除。
+- 任务完成消息会显示导出结果：成功时追加「；已保存 N 个文件到自定义文件夹」；部分失败或全部失败会明确提示原因，但不会把已经成功生成的下载/PDF 改成失败。
+- 导出时会复用已存在的同名目录/文件并覆盖写入；若目标同名项类型冲突（同名文件挡路、同名文件夹挡路），该文件会记为导出失败并在任务消息中提示。
 
-# 2. 构建 Release APK
-./gradlew assembleRelease
+## 4.1.0 起已完成的整改（4.4.0 同样包含）
+
+### 启动与后台运行
+- Python 引擎改由前台服务 `BackendService` 启动，通知常驻；App 退到后台后下载线程不再随界面停止。
+- 启动全过程有状态页：正在初始化 Python → 加载下载引擎 → 启动本地服务；失败时直接显示错误与重试按钮，不再只有空白列表。
+- 新增加载日志查看：异步读取日志末尾 64 KB，在后台线程读取；对 `user:pass@host`、JSON 密码字段、查询参数/请求头中的访问令牌做脱敏。应用内 JSON 接口的令牌只走 `X-JM-Token` 请求头，不再拼在 URL 上进入访问日志。
+
+### 任务与下载
+- 进度来自 jmcomic 的真实图片回调：按「已完成张数 / 总张数」计算百分比，任务页显示 `done/total`，排队任务显示不确定进度条。
+- 取消真正生效：取消信号会传给下载器，在每张图片下载前检查；已下载的 daemon 线程、待排队的任务都能取消，最终状态为「已取消」。
+- 任务 ID 改为 `album:本子ID` / `photo:章节ID`：本子与章节同号不再冲突；同一活动任务重复提交会被拒绝；下载完成后可重新提交。
+- 最多同时执行 1 个下载任务，其余任务按提交顺序排队，不再每次提交都无限新建下载线程。
+- 只统计任务开始后新增/修改的文件，不再把整个下载目录的历史文件当作本次成果；部分图片失败会如实提示失败张数，不再显示「全部完成」。
+- 修复 `retry_times=0` 被 `or 5` 变成 5、线程数为 0 时回退默认值的问题；并发夹在 1..8 / 1..4。
+- 补齐 `pycryptodomex`（pyzipper 的 AES 后端实际导入 `Cryptodome`，旧依赖缺失）；带密码 PDF 使用纯 Python 的 `pypdf` 兼容层（`pikepdf.py`）做 RC4-128 加密，不再依赖安卓上没有轮子的原生 pikepdf。
+- 加密 ZIP(AES) 必须填写密码；留空不再被静默替换成 `123456`。安卓端不再提供 7z，旧配置传 `7z` 会在提交时明确报错（界面只保留标准 ZIP 与加密 ZIP(AES)）。
+- 启用登录时用户名/密码必填校验；全局代理保存后约 0.5 秒同步给 Python，查询、预览、下载立即生效。
+
+### PDF 合并（一次下载只生成一个 PDF）
+
+- 旧版把 PDF 交给 jmcomic 的 `img2pdf` 插件逐章生成；该插件在安卓上失败时异常被 jmcomic 的插件机制吞掉，留下 0 字节的 PDF 而任务仍显示完成。本版不再注册 `img2pdf` 插件，改用自带的流式 PDF 写入器。
+- 下载整本（`album`）时，将本次下载到的全部章节按「章节顺序 → 章节内页码自然序」合并为**一个** PDF；下载单章（`photo`）时生成该章节的单个 PDF。页数在任务完成消息里明确显示（例如 `已生成：PDF（32 页）`）。
+- 标准 JPEG 直接以 `DCTDecode` 图像流写入 PDF，不整张解码进内存；非 JPEG（如 PNG 透明图）通过 Pillow 转成白底 RGB JPEG 后再写入。每页按 96 dpi 换算成 PDF 点尺寸，保留图片原始分辨率。4.4.0 起每次下载固定生成 PDF，同时开启「ZIP」时也会先完成两者，再按下面的规则清理原图。
+- PDF 先写入隐藏临时文件，完成文件头与大小校验后再原子替换；若合并失败（图片缺失、写入异常等），任务标为「失败」并写明 `PDF 生成失败：…`，不会再悄悄留下 0 字节成品。
+- 同时开启 PDF 与 ZIP 时，把清理原图延迟到 PDF 与 ZIP 都确认成功之后；找不到本次任务生成的 ZIP 时保留原图并在结果里说明。
+- 压缩包同样校验确实是本次任务新生成的非空文件；jmcomic 的 ZIP 插件失败被吞时会明确报「压缩包生成失败」。`PDF（N 页）` 只在成功合并后出现在完成消息中。
+
+### 图片预览与存储
+- 修复 `?size=thumb` 被服务端忽略的问题：缩略图现在由服务端真正生成 240 像素宽 JPEG；全图与缩略图都只在缓存未命中时下载、解密。
+- 封面、预览、缩略图缓存写入 `.tmp` 后原子替换；应用启动时清理 `.tmp`。`.tmp` 不再通过 FileProvider 暴露。
+- WebP 图片先由 Kotlin 解码解密，再按实际格式保存：需要 JPEG 解码流程的保存为 `.jpg`（JPEG 95，保持漫画 URL 的 `.jpg` 后缀），GIF 保留原后缀，其余保持原逻辑；不再把无损 PNG 塞进 `.webp` 文件里。
+- 解码失败/内存不足时删除半成品并回退；修复输出流未 flush、未检查压缩结果、异常不回收 Bitmap 的问题。
+- 修复整条下载链路在 URL 带后缀/.jpg 时的解码选择，保证图片以正确的 JPEG 后缀落盘，供 PDF 合并器直接读取。
+
+### 界面与状态保持
+- 引入 `AppViewModel` + `SavedStateHandle`：搜索框、查询结果、当前 Tab、预览位置在切换页面/旋转屏幕后保留（不再因 Tab 切走丢失）。
+- 查询既支持本子 ID（纯数字），也支持章节 ID（`p` 或 `P` + 数字）；多个 ID 用空格/逗号分隔并自动去重。
+- 部分 ID 查询失败时，成功结果照常展示，错误在顶部用醒目的错误条显示；查询中、提交中都有明确的加载/禁用状态。
+- 提交单个或批量下载都检查返回值并在 Snackbar 中反馈成功/失败；批量提交防重复点击，对部分失败给出提示。
+- 任务页与文件页轮询跟随生命周期（`repeatOnLifecycle(STARTED)`），退到后台后停止轮询；服务不可达时有错误条和重试按钮，不再伪装成「暂无任务 / 没有文件」。
+- 提交/取消/删除操作都会显示结果；取消失败、删除失败、打开失败不再静默。
+- 设置页：规则/压缩范围/客户端类型都显示中文标签；并发限制与后端一致（图片 1..8、章节 1..4）。
+- 重写文件列表排序、根目录分组与折叠逻辑：根目录文件归入「根目录」组，不再把封面当成同名文件夹；文件按第一层目录分组。
+- 打开外部应用：先查询可用应用并用 72px 密度图标，不再对 AdaptiveIcon 生成 1×1 图标；无应用时明确提示。
+- 修复上一版下拉菜单 label 已修的部分回归并保持中文标签；所有密码输入框使用 `PasswordVisualTransformation` + 可切换显示。
+- 新增启动图标与前台服务通知图标；调整 Material 3 颜色方案（Android 12+ 动态取色）。
+
+### 安全与隐私
+- 登录密码、PDF 密码、ZIP 密码**只保存在内存**，不再写入 SharedPreferences；旧版本遗留的明文密码在首次加载时会被脱敏覆盖。
+- `allowBackup=false`，去掉全局明文流量；`network_security_config.xml` 只允许 `127.0.0.1`、`localhost` 走明文 HTTP。
+- 本地 Flask 服务加每次启动随机生成的令牌（`secrets.token_urlsafe(24)`），除 `/` 外所有 API 必须带 `X-JM-Token`（或供图片加载器使用的查询参数 `token`）；应用内 JSON 接口只走请求头，令牌不会再打印进 Flask 访问日志，日志查看会自动脱敏。
+- 路径校验统一为 `realpath + commonpath`：修复 `/api/file`、`/api/delete` 的 `startswith` 前缀绕过与 `..` 目录穿越；拒绝对下载根目录及目录外路径的读取和删除。
+- 根目录删除不再被 `rmtree` 静默清空；错误原因会返回给界面。
+- 文件页永不显示 `.tmp`；不跟随符号链接。
+
+## 已知限制
+- 本版本不内置漫画搜索/发现，需要自己填入本子或章节 ID；这与旧版一致。
+- 本地服务只监听 `127.0.0.1`，不对外网开放；授权令牌每次启动随机，重启 App 后旧令牌失效。
+- 仅内置 `arm64-v8a` 与 `x86_64` 两套 ABI（与旧版一致）；模拟器 `x86_64` 与常见 `arm64` 真机可装。
+- 安卓 15（API 35）对 `dataSync` 前台服务有每日 6 小时运行时长限制；超长下载在系统强制停止前台服务后需要重新打开 App 启动。
+- 7z 压缩不再支持（原界面本就未提供，旧配置传入会得到明确错误）。
+- 应用没有申请存储权限，默认工作目录是 App 内部私有目录 `filesDir/downloads`（可用「文件」页打开、删除；卸载会清除）。4.2.0 的「保存位置」通过系统文件夹选择器授权一个外部文件夹（内部存储或 SD 卡）作为额外导出口，不使用全量存储权限。
+- 真机端到端验证了 vivo V2505A（Android 17 / API 37，arm64-v8a）：旧版 **4.1.0** 上单章 `104789` 的查询、下载、进度、PDF 合并（32 页）与打开；**4.2.0** 上系统文件夹选择器授权、PDF-only 导出，以及「10 张图片 + 1 个 PDF」导出；**4.3.0** 上应用内「保存文件夹」只读列表、展开目录、SAF 打开 PDF/JPG 及切回「应用目录」；**4.4.0** 上确认设置页已无 PDF/删除原图开关，单章 `1207822` 下载后自动合并 PDF（10 页）、自动清理 10 张原图，并在重新授权保存文件夹后只导出了 1 个 PDF（见下方验证结果）。多章节整本合并、加密 PDF、ZIP+自动清理组合等由本地自动化测试覆盖，未在真机上逐项手测。登录、代理等依赖账号/网络环境的功能未做实机验证。
+
+## 目录说明
+```
+app/                                  Android 工程主体（Kotlin + 内嵌 Python）
+  build.gradle.kts                    Chaquopy 依赖、签名、R8 配置
+  proguard-rules.pro                  保留 WebpDecryptor / Chaquopy 的规则
+  src/main/java/com/jmcomic/app/      Kotlin 源码（Service、ViewModel、UI、API、解密器、ExternalExporter 等）
+  src/main/python/                    main.py（Flask + 下载引擎）、pikepdf.py（pypdf 兼容层）、curl_cffi 占位
+  src/main/res/                       图标、主题、网络安全配置、FileProvider 路径
+gradle/, gradlew, gradlew.bat          Gradle Wrapper 8.14.5
+keystore/                             本版本新生成的 release 签名证书（详见其中 README.txt）
+keystore.properties                   本次 release 签名配置（如要公开源码请改为自己的密钥）
+JMComicApp_v4.4.1.apk                 已签名的 release APK
+JMComicApp_v4.4.0.apk                 保留的原版安装包
+tests/                                 离线回归测试和独立模拟测试包构建脚本
+validation-4.4.1/                      本次构建与实测报告、截图和导出样本
+README.md                             本说明
 ```
 
-构建产物位于 `app/build_v222/outputs/apk/release/`。
+## 重新构建
 
-> 说明：`app/build.gradle.kts` 中 `buildPython` 会读取环境变量 `CHAQUOPY_PYTHON`，未设置时回退到 PATH 中的 `python`。首次构建会联网下载 Chaquopy 依赖与 Python 包，耗时较长属正常现象。
+前置条件：JDK 21（本机为 Zulu 21；Android Studio 自带 JBR 也可）、Android SDK Platform 35 / Build-Tools、Python 3.13（默认 `F:/Anaconda3/python.exe`，可用 `-Pjmcomic.buildPython=<python.exe>` 或环境变量 `JMCOMIC_BUILD_PYTHON` 覆盖）。
 
-## 发布说明
+在 Android Studio 中直接打开本文件夹（`comic4.4.0（完全独立安卓app）`），等待 Gradle Sync 后执行 `assembleRelease` 也可；命令行等价于：
 
-- 预编译产物请到 [Releases](https://github.com/a18321155812/JM-downloader/releases) 页面下载（含安卓 APK 与电脑端 exe）。
-- 源码仓库**不包含** APK / exe 与任何已下载内容。
+```powershell
+cd "D:\py实例\comic自动下载实例操作\comic4.4.0（完全独立安卓app）"
+.\gradlew.bat :app:assembleRelease
+```
 
-## License
+首次构建 Chaquopy 会从 PyPI 与 `chaquo.com/pypi-13.1` 下载 Android wheel，构建机访问后者较慢，已在 pip 配置里放宽超时并重试。构建输出为 `app/build/outputs/apk/release/app-release.apk`，本次已将它复制为项目根目录的 `JMComicApp_v4.4.1.apk`。以后自行构建时，Gradle 只更新构建输出目录。
 
-[MIT](LICENSE)
+签名密钥：`keystore/jmcomic-release.jks`，别名 `jmcomic`；密码在 `keystore.properties`。4.4.1 沿用 4.4.0 的签名证书。请妥善备份密钥，不要公开密钥文件或签名配置。
 
-本项目基于 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python)（MIT License）构建。
+## 验证结果（2026-12-18）
+
+### 本地自动化与构建
+- 本地 Python 回归测试 **75 项全部通过**（Flask test client）：鉴权、目录穿越/前缀绕过/根目录删除、缓存预览与缩略图、输入校验、任务进度（66%）、重复提交、取消与排队、缓存清理等。
+- **PDF 专项测试 29 项全部通过**：自然排序、过滤/符号链接、PNG 透明图转 JPEG、页尺寸与页序、整本 6 页按章节顺序/章内自然序合并、自定义文件名规则、RC4-128 加密读写与错密拒绝、PDF+ZIP 清理时机、worker 端到端成功/缺失图片失败提示。
+- **本地 Python 导出专项测试 19 项全部通过**：自定义目录配置、成功/部分失败/全部失败/异常提示、缓存命中旧图纳入导出、PDF+ZIP、删除原图后的导出集合、导出失败不影响任务成功状态等。
+- **4.4.0 强制 PDF / 自动清理专项测试 23 项全部通过**：旧 payload（`pdf=false`、`pdf_delete=false`、`zip_delete=true`）仍强制生成 PDF 并自动清理原图；`p+章节ID` 下载；PDF+ZIP 先确认两者成功再清理；ZIP 缺失时保留原图并标失败；无图片时 PDF 失败；ZIP 插件删除开关被忽略。兼容旧配置的回归探针也同步更新（其中旧 worker/导出假数据补充了 PDF 成功桩）。四套回归合计 **146 项全部通过**（75 + 29 + 19 + 23）。
+- **构建**：`gradlew.bat :app:assembleRelease --offline` → **BUILD SUCCESSFUL**；R8 代码/资源压缩与 lintVitalRelease 通过。仅剩 `SettingsScreen.kt` 旧式 `menuAnchor()` 的弃用警告，不影响构建；`seeds.txt` 已确认保留 `WebpDecryptor.decryptAndSave`、`WebpDecryptor.decryptAndSaveJpeg` 与 `ExternalExporter`。4.4.0 改动后重新离线构建（2 分 36 秒），编译与打包全部通过。
+- **最终 APK**：`JMComicApp_v4.4.0.apk`（= `app/build/outputs/apk/release/app-release.apk`，已复制到工程根目录和交付目录），**48,215,737 字节**（约 45.98 MiB；旧版 4.0 为 62.90 MiB）。
+
+  ```
+  SHA-256  204E7F899134C6A941FA5A2E0D7965A0FB9EB4BAC5EED9017C11343220F07F09
+  package  com.jmcomic.app   versionName 4.4.0   versionCode 440
+  SDK      minSdk 26 / targetSdk 35 / compileSdk 35
+  权限     INTERNET, POST_NOTIFICATIONS, FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC
+  ABI      arm64-v8a, x86_64
+  ```
+- **签名**：`apksigner verify --verbose --print-certs` → `Verifies`；APK Signature Scheme **v2 = true**（v1/v3/v4 = false），1 个签名者；证书 `CN=JMComic, OU=Independent, O=JMComic, L=Local, ST=Local, C=CN`；签名证书 SHA-256 `6DE740035CBAC9F9518B23BEF6927CDCD9B3300C05FAD2C0A56417D8A94C825E`。已不再是 Android Debug 证书。
+- **Manifest 静态检查**（aapt2 dump）：`allowBackup=false`、无 `usesCleartextTraffic=true`、正使用 `networkSecurityConfig`；`android:icon` / `roundIcon` 已配置；`.MainActivity` 可启动；`.BackendService` 已注册且 `foregroundServiceType=dataSync`（0x1）；无 debuggable 标志。
+- **APK 内容**：157 个条目，`classes.dex` 2,438,028 字节；`assets/chaquopy/app.imy` 内含更新后的 `main.pyc` 与 `pikepdf.pyc`，`requirements-common.imy` 内含 `Cryptodome`（pycryptodomex）、`pypdf` 等后端模块；未打包 `__pycache__` 源文件。
+
+### 真机验证（vivo V2505A，Android 17 / API 37，arm64-v8a，无线 adb）
+- 手机原本装有旧版 2.0（debug 签名）并保留了约 6.9 GB 的下载数据。为不破坏这些数据，真机安装的是**仅重新用同一调试证书签名、内容与最终 APK 完全一致**的测试包（逐条目比较 104 个 payload 的名称/CRC/大小全部相同）；交付的最终 APK 保持新 release 签名不变。
+- 覆盖安装 `versionCode 410 / versionName 4.1.0` 成功，旧下载目录、设置和文件保留。
+- 首轮真机：深色主题搜索页启动，搜索 `104789` 可显示封面、标题、作者、标签与章节；封面和预览图可加载（第一次加载超时后点「重试加载图片」成功，因此最终版调高了加载超时）；任务页显示了排队/下载中/完成状态、真实张数与不同的任务 ID（`album:104789`、`photo:104789`、`photo:1207822`）。发现旧 PDF 只有 0 字节，随后做了上面的 PDF 重写。
+- 第二轮真机（最终代码）：搜索 `104789` →「全部下载」→ Snackbar 提示已提交 → 任务页 `album:104789` 从 `⏳ 下载中 · 下载中，已完成 0 张`（0%）到 `✅ 完成 | 下载完成：成功 32 张，新增 1 个文件（15.0 MB），已生成：PDF（32 页）`。
+- 文件页出现 `104789_[abgrund (さいかわゆさ)] メスメリズム5.5.pdf`，大小 **15.0 MB**（旧版同路径为 0 字节）；点击后出现系统「选择打开方式」，用 vivo 文档打开，`com.vivo.smartoffice/.reader.viewer.launch.pdf.PDFReader0` 正常渲染封面与后续页，确认是有效的漫画 PDF。该次下载是单章整本（本子 ID 与章节 ID 都是 `104789`），验证了整本模式按章节收集图片并合并成一个 PDF 文件。
+- 真机证据保存在工作区 `phone-validation`：`v2_task_done.png`（任务完成消息）、`v2_files_*.png`（文件列表）、`v2_pdf_viewer.png`（PDF 阅读器打开结果）及对应 `*_ui.xml`。
+- **4.2.0 自定义保存位置真机验证**：为保留旧数据，安装的是用同一调试证书重新签名、代码与最终 4.2.0 release APK 一致的测试包；`dumpsys` 确认已升级为 `versionCode=420 / versionName=4.2.0`，原数据和设置保留。
+  - 在「设置 → 保存位置 → 选择保存文件夹」打开系统的 DocumentsUI，导航到手机实际的 `内部存储/下载`，用系统界面新建文件夹 `JMComic42Out`，点「使用此文件夹」并在系统弹窗点「允许」。App 设置页随即显示「当前保存文件夹：内部存储/下载/JMComic42Out」，设置可持久化。
+  - 在旧设置开启「生成 PDF 后删除原图片」的情况下提交整本 `104789`，任务消息为 `下载完成：成功 32 张，新增 1 个文件（15.0 MB），已生成：PDF（32 页）；已保存 1 个文件到自定义文件夹`；手机文件夹中恰好出现该 15.0 MB 的单份 PDF（15,719,670 字节）。原图不导出是「生成 PDF 后删除原图」开启时的预期行为，验证后已关闭该开关。
+  - 关闭删除原图后，用章节 ID `p1207822` 再次提交（缓存命中）：消息为 `下载完成：成功 10 张，新增 1 个文件（4.1 MB），已生成：PDF（10 页）；已保存 11 个文件到自定义文件夹`。手机文件夹总计 12 个文件 / 约 23 MB：根目录 2 个 PDF，加上一章节子文件夹中的 `00001.jpg`～`00010.jpg`，说明图片、PDF 均按原相对目录结构导出。
+  - 证据：工作区 `phone-validation` 下的 `v420_settings_*.png`、`v420_picker_*.png`、`v420_tasks_done3.png`、各 `v420_*_ui.xml`。
+- **4.3.0 应用内浏览保存文件夹真机验证**（安装同一调试证书重签、代码与最终 4.3.0 release APK 一致的测试包；`dumpsys` 确认 `versionCode=430 / versionName=4.3.0`，旧数据和已授权的保存文件夹保留）：
+  - 打开「文件」页默认进入「保存文件夹」视图，显示「自定义保存文件夹：内部存储/下载/JMComic42Out」及只读说明、排序项；列表读到 2 个分组：章节子文件夹（10 个文件）与「根目录」（2 个文件），无错误/警告。
+  - 展开章节文件夹看到 `00001.jpg`（312.9 KB）、`00002.jpg`（303.4 KB）…`00007.jpg`（449.5 KB）等，排序/大小/时间正常；展开根目录看到 `104789_[abgrund (さいかわゆさ)] メスメリズム5.5.pdf`（15.0 MB）与 `1207822_...pdf`（4.1 MB）。
+  - 点导出的 PDF → 系统「选择打开方式」→ vivo 文档（`com.vivo.smartoffice/.reader.viewer.launch.pdf.PDFReader0`）成功打开；返回后点导出的 `00001.jpg` → 相册（`com.vivo.gallery/com.android.gallery3d.app.Gallery`）成功打开；再切回「应用目录」仍能正常显示私有目录的旧文件。这些打开动作使用的是 SAF 文档 URI，且「保存文件夹」视图中没有删除按钮。
+  - 调试记录：该 ROM 的 DocumentsProvider 对含 `COLUMN_SIZE`/`COLUMN_LAST_MODIFIED` 的 5 列投影查询返回 0 行且不报错（界面一度显示“保存文件夹里还没有文件”）；改用与导出写入相同的 3 列投影后，logcat 确认 `list result files=12 dirs=2 warnings=[]`，真机列表正常。4.3.0 最终构建 SHA-256 为 `DD42235E...EF4F56`。
+  - 证据：工作区 `phone-validation` 下的 `v430c_files.png`、`v430c_expanded.png`、`v430c_root_expanded.png`、`v430c_open_chooser.png`、`v430c_pdf_opened.png`、`v430c_image_opened.png`、`v430c_private_tab.png` 及对应 `v430c_*_ui.xml`。
+- **4.4.0 真机验证**（同一调试证书重签、代码与最终 4.4.0 release APK 一致的测试包；`dumpsys` 确认 `versionCode=440 / versionName=4.4.0`）：
+  - 打开「设置」滚动到 PDF / 压缩 ZIP 区域：只有静态说明、PDF 密码、PDF 文件名规则与 ZIP 总开关，**不再有「生成 PDF」「生成 PDF 后删除原图片」「压缩后删除原文件」开关**（`v440_settings_pdf.png`）。
+  - 重新在系统 DocumentsUI 中授权 `内部存储/下载/JMComic42Out` 后，在「搜索」输入 `p1207822` 提交单章下载。任务页先显示 `⏳ 下载中 · 下载中 0/10 张`，随后显示：`✅ 完成 | 下载完成：成功 10 张，新增 1 个文件（4.1 MB），已生成：PDF（10 页）；已保存 1 个文件到自定义文件夹`。
+  - 应用日志明确记录 `[PDF] 合并成功：…（10 页，4.1 MB）` 与 `[PDF] 已删除 10 张原图（PDF 合并完成后的自动清理）`；`phone-validation\v440_resubmit_task22_ui.xml` 等保留任务完成证据。检查共享存储 `内部存储/下载/JMComic42Out`：`1207822_...pdf` 的修改时间更新为 22:46，大小 4,277,128 字节；该任务只导出了这 1 个 PDF（之前 4.2.0 手测导出的旧图片子目录仍作为历史文件留在该文件夹，不会自动回溯删除）。
+  - 「文件」页默认进入「保存文件夹」视图，可见该目录根下 2 个 PDF 与旧有的章节目录副本。升级测试时该机的自定义保存文件夹授权曾丢失，已在系统选择器中重新授权后验证通过；选择文件夹/授权流程本身与 4.2.0 相同。
+  - 证据：工作区 `phone-validation` 下 `v440_settings_top.png`、`v440_settings_pdf.png`、`v440_resubmit_task8_ui.xml`、`v440_resubmit_task22_ui.xml`、`v440_files_export_view_ui.xml` 等（`v440_*`）。
+- 未在真机上逐项手测：多章节整本（6 页合成测试由本地自动化覆盖）、PDF 加密、ZIP+自动清理组合、封面下载、登录与代理。

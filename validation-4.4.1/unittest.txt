@@ -1,0 +1,23 @@
+test_album_pdf_only_has_requested_pages_and_exports_no_stale_files (test_backend.BackendTests.test_album_pdf_only_has_requested_pages_and_exports_no_stale_files) ... ok
+test_album_zip (test_backend.BackendTests.test_album_zip) ... ok
+test_bad_cache_entry_is_redownloaded (test_backend.BackendTests.test_bad_cache_entry_is_redownloaded) ... ok
+test_cancel_during_pdf (test_backend.BackendTests.test_cancel_during_pdf) ... ok
+test_chinese_filename_is_truncated_by_utf8_bytes (test_backend.BackendTests.test_chinese_filename_is_truncated_by_utf8_bytes) ... ok
+test_directory_rules_used_by_jmcomic (test_backend.BackendTests.test_directory_rules_used_by_jmcomic) ... ok
+test_failed_cover_is_not_exported_or_reported_as_successful (test_backend.BackendTests.test_failed_cover_is_not_exported_or_reported_as_successful) ... ok
+test_fifo_cancellation_and_resubmission (test_backend.BackendTests.test_fifo_cancellation_and_resubmission) ... ok
+test_mixed_pdf_consumes_only_one_converted_page_at_a_time (test_backend.BackendTests.test_mixed_pdf_consumes_only_one_converted_page_at_a_time) ... ok
+test_partial_failure_preserves_old_pdf_and_retry_uses_cache (test_backend.BackendTests.test_partial_failure_preserves_old_pdf_and_retry_uses_cache) ... ok
+test_per_chapter_zip (test_backend.BackendTests.test_per_chapter_zip) ... ok
+test_preview_locks_are_reused_only_while_needed (test_backend.BackendTests.test_preview_locks_are_reused_only_while_needed) ... ok
+test_single_photo_with_album_zip_preference (test_backend.BackendTests.test_single_photo_with_album_zip_preference) ... ok
+test_truncated_jpeg_cannot_replace_previous_pdf (test_backend.BackendTests.test_truncated_jpeg_cannot_replace_previous_pdf) ... ok
+test_unknown_album_total_is_accumulated (test_backend.BackendTests.test_unknown_album_total_is_accumulated) ... ok
+test_unrelated_recent_zip_cannot_hide_failure (test_backend.BackendTests.test_unrelated_recent_zip_cannot_hide_failure) ... ok
+test_zip_and_pdf_with_configured_passwords (test_backend.BackendTests.test_zip_and_pdf_with_configured_passwords) ... ok
+test_zip_write_interruption_preserves_existing_archives (test_backend.BackendTests.test_zip_write_interruption_preserves_existing_archives) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.425s
+
+OK

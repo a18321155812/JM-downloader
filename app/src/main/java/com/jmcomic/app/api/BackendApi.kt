@@ -1,19 +1,27 @@
 package com.jmcomic.app.api
 
+import android.content.Context
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
-/**
- * 数据模型
- */
+/** 业务/网络错误：message 始终是可直接展示给用户的中文原因 */
+class ApiException(message: String) : Exception(message)
+
 data class AlbumDetail(
     val id: String,
     val title: String,
@@ -32,70 +40,81 @@ data class TaskInfo(
     val status: String,
     val progress: Int,
     val message: String,
+    val done: Int = 0,
+    val total: Int = 0,
+    val active: Boolean = false,
 )
 
-data class FileInfo(val path: String, val size: Long, val time: Long = 0L)
+data class FileInfo(val path: String, val size: Long, val time: Long = 0L, val docUri: String? = null)
 
 data class FileListResult(val base: String, val files: List<FileInfo>)
 
 /**
- * 后端 HTTP 客户端（调用电脑上的 jmcomic 后端服务）
+ * 本地内嵌服务的 HTTP 客户端（127.0.0.1，系统分配端口）。
+ * 每个请求都携带进程级随机令牌；所有方法失败时抛出带原因的 ApiException，不再静默返回空值。
  */
-class BackendApi(private val baseUrl: String) {
+class BackendApi(private val baseUrl: String, private val token: String) {
 
     private val client = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private suspend fun get(path: String): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(baseUrl + path).build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
-            resp.body?.string() ?: ""
-        }
+    private fun errorMessage(resp: Response, raw: String): String {
+        val serverMsg = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (serverMsg != null) return serverMsg
+        if (resp.code == 401) return "未授权（请重启应用以刷新令牌）"
+        val detail = if (raw.isNotBlank()) "：${raw.trim().take(160)}" else ""
+        return "服务返回错误 HTTP ${resp.code}$detail"
     }
 
-    private suspend fun post(path: String, body: String): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(baseUrl + path)
-            .post(body.toRequestBody(jsonMedia))
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
-            resp.body?.string() ?: ""
-        }
-    }
+    // OkHttp 在自己的线程池读取响应。界面离开或取消查询时同步取消本地 HTTP 调用。
+    private suspend fun request(path: String, body: String? = null): String =
+        suspendCancellableCoroutine { continuation ->
+            val builder = Request.Builder().url(baseUrl + path).header("X-JM-Token", token)
+            if (body != null) builder.post(body.toRequestBody(jsonMedia))
+            val call = client.newCall(builder.build())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(ApiException("无法连接本地服务：${e.message ?: e.javaClass.simpleName}")))
+                }
 
-    /** 测试后端是否可达 */
-    suspend fun ping(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder().url(baseUrl + "/").build()
-            client.newCall(req).execute().use { it.isSuccessful }
-        } catch (e: Exception) {
-            false
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use {
+                            val raw = it.body?.string().orEmpty()
+                            if (!it.isSuccessful) throw ApiException(errorMessage(it, raw))
+                            raw
+                        }
+                    }
+                    continuation.resumeWith(result)
+                }
+            })
         }
-    }
 
     /** 本子详情 */
-    suspend fun getAlbum(id: String): AlbumDetail {
-        val json = JSONObject(get("/api/album/$id"))
+    suspend fun getAlbum(id: String): AlbumDetail = withContext(Dispatchers.Default) {
+        val json = JSONObject(request("/api/album/$id"))
         val photosArr = json.getJSONArray("photos")
         val photos = buildList {
             for (i in 0 until photosArr.length()) {
                 val p = photosArr.getJSONObject(i)
-                add(PhotoItem(p.getString("id"), p.getString("title")))
+                add(PhotoItem(p.getString("id"), p.optString("title", "")))
             }
         }
         val tags = buildList {
             val arr = json.optJSONArray("tags") ?: JSONArray()
-            for (i in 0 until arr.length()) add(arr.getString(i))
+            for (i in 0 until arr.length()) add(arr.optString(i))
         }
-        return AlbumDetail(
+        AlbumDetail(
             id = json.getString("id"),
-            title = json.getString("title"),
+            title = json.optString("title", ""),
             author = json.optString("author", ""),
             tags = tags,
             description = json.optString("description", ""),
@@ -104,100 +123,85 @@ class BackendApi(private val baseUrl: String) {
         )
     }
 
-    /** 章节图片总数 */
-    suspend fun getPhotoImageCount(photoId: String): Int = withContext(Dispatchers.IO) {
-        try {
-            JSONObject(get("/api/photo/$photoId")).optInt("image_count", 0)
-        } catch (e: Exception) {
-            0
-        }
+    /** 章节图片总数（失败抛异常，不再伪装成 0） */
+    suspend fun getPhotoImageCount(photoId: String): Int {
+        return JSONObject(request("/api/photo/$photoId")).optInt("image_count", 0)
     }
 
-    /** 提交下载任务（携带完整配置：PDF/ZIP/封面/登录/并发等） */
-    suspend fun submitDownload(id: String, type: String, settings: DownloadSettings): Boolean {
-        val body = settings.toJson()
-            .put("id", id)
-            .put("type", type)
-            .toString()
-        return try {
-            JSONObject(post("/api/download", body)).optBoolean("ok", false)
-        } catch (e: Exception) {
-            false
+    /** 提交下载任务；成功返回任务 ID，失败抛出带原因的 ApiException */
+    suspend fun submitDownload(id: String, type: String, settings: DownloadSettings): String {
+        val body = settings.toJson().put("id", id).put("type", type).toString()
+        val json = JSONObject(request("/api/download", body))
+        if (!json.optBoolean("ok", false)) {
+            throw ApiException(json.optString("error", "提交下载失败"))
         }
+        return json.optString("id", id)
+    }
+
+    /** 通知本地服务更新代理 */
+    suspend fun updateProxy(proxy: String) {
+        val json = JSONObject(request("/api/proxy", JSONObject().put("proxy", proxy).toString()))
+        if (!json.optBoolean("ok", false)) throw ApiException(json.optString("error", "更新代理失败"))
     }
 
     /** 取消任务 */
-    suspend fun cancelTask(taskId: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder()
-                .url("$baseUrl/api/cancel/$taskId")
-                .post("{}".toRequestBody(jsonMedia))
-                .build()
-            client.newCall(req).execute().use { it.isSuccessful }
-        } catch (e: Exception) {
-            false
-        }
+    suspend fun cancelTask(taskId: String) {
+        val json = JSONObject(request("/api/cancel/$taskId", "{}"))
+        if (!json.optBoolean("ok", false)) throw ApiException(json.optString("error", "取消失败"))
     }
 
     /** 任务列表 */
-    suspend fun getTasks(): List<TaskInfo> = withContext(Dispatchers.IO) {
-        try {
-            val arr = JSONArray(get("/api/tasks"))
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val t = arr.getJSONObject(i)
-                    add(
-                        TaskInfo(
-                            id = t.optString("id", ""),
-                            type = t.optString("type", ""),
-                            status = t.optString("status", ""),
-                            progress = t.optInt("progress", 0),
-                            message = t.optString("message", ""),
-                        )
+    suspend fun getTasks(): List<TaskInfo> = withContext(Dispatchers.Default) {
+        val arr = JSONArray(request("/api/tasks"))
+        buildList {
+            for (i in 0 until arr.length()) {
+                val t = arr.getJSONObject(i)
+                add(
+                    TaskInfo(
+                        id = t.optString("id", ""),
+                        type = t.optString("type", ""),
+                        status = t.optString("status", ""),
+                        progress = t.optInt("progress", 0),
+                        message = t.optString("message", ""),
+                        done = t.optInt("done", 0),
+                        total = t.optInt("total", 0),
+                        active = t.optBoolean("active", false),
                     )
-                }
+                )
             }
-        } catch (e: Exception) {
-            emptyList()
         }
     }
 
     /** 已下载文件列表（含实际下载目录路径） */
-    suspend fun getFiles(): FileListResult = withContext(Dispatchers.IO) {
-        try {
-            val json = JSONObject(get("/api/files"))
-            val arr = json.getJSONArray("files")
-            val list = buildList {
-                for (i in 0 until arr.length()) {
-                    val f = arr.getJSONObject(i)
-                    add(FileInfo(f.getString("path"), f.optLong("size", 0), f.optLong("time", 0L)))
-                }
+    suspend fun getFiles(): FileListResult = withContext(Dispatchers.Default) {
+        val json = JSONObject(request("/api/files"))
+        val arr = json.getJSONArray("files")
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                val f = arr.getJSONObject(i)
+                add(FileInfo(f.getString("path"), f.optLong("size", 0), f.optLong("time", 0L)))
             }
-            FileListResult(json.optString("base", ""), list)
-        } catch (e: Exception) {
-            FileListResult("", emptyList())
         }
+        FileListResult(json.optString("base", ""), list)
     }
 
-    /** 删除文件或文件夹 */
-    suspend fun deletePath(path: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val body = JSONObject().put("path", path).toString()
-            val req = Request.Builder()
-                .url("$baseUrl/api/delete")
-                .post(body.toRequestBody(jsonMedia))
-                .build()
-            client.newCall(req).execute().use { it.isSuccessful }
-        } catch (e: Exception) {
-            false
-        }
+    /** 删除文件或文件夹；失败抛出异常 */
+    suspend fun deletePath(path: String) {
+        val json = JSONObject(request("/api/delete", JSONObject().put("path", path).toString()))
+        if (!json.optBoolean("ok", false)) throw ApiException(json.optString("error", "删除失败"))
     }
 
-    /** 封面/预览图 URL（供 Coil 加载）；thumb=true 返回缩略图 */
-    fun coverUrl(albumId: String): String = "$baseUrl/api/cover/$albumId"
-    fun previewUrl(photoId: String, index: Int, thumb: Boolean = false): String =
-        "$baseUrl/api/preview/$photoId/$index" + if (thumb) "?size=thumb" else ""
+    // 预览已有 Python 临时缓存。只保留 Coil 的内存缓存，不在磁盘缓存或 URL 中记录凭据。
+    private fun image(context: Context, path: String) = ImageRequest.Builder(context)
+        .data(baseUrl + path)
+        .setHeader("X-JM-Token", token)
+        .diskCachePolicy(CachePolicy.DISABLED)
+        .build()
 
-    /** 下载文件 URL */
-    fun fileUrl(path: String): String = "$baseUrl/api/file?path=${java.net.URLEncoder.encode(path, "UTF-8")}"
+    fun cover(context: Context, albumId: String) = image(context, "/api/cover/$albumId")
+
+    fun preview(context: Context, photoId: String, index: Int, thumb: Boolean = false, retry: Int = 0): ImageRequest {
+        val query = if (thumb) "size=thumb" else "retry=$retry"
+        return image(context, "/api/preview/$photoId/$index?$query")
+    }
 }
